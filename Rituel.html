@@ -1,0 +1,1064 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<meta name="apple-mobile-web-app-title" content="Rituel"/>
+<meta name="theme-color" content="#080810"/>
+<title>RITUEL</title>
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Mono:wght@300;400;500&display=swap" rel="stylesheet"/>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
+html,body{height:100%;background:#080810;overscroll-behavior:none;}
+body{font-family:'DM Mono','Courier New',monospace;color:#e2e8f0;overflow-x:hidden;}
+.bb{font-family:'Bebas Neue',cursive;}
+::-webkit-scrollbar{width:3px;background:#080810;}
+::-webkit-scrollbar-thumb{background:#1e1e35;border-radius:2px;}
+@keyframes fadeUp{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+@keyframes slideUp{from{transform:translateY(100%)}to{transform:translateY(0)}}
+@keyframes toastIn{from{opacity:0;transform:translateX(-50%) translateY(-10px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}
+@keyframes confetti{0%{transform:translateY(0) rotate(0deg);opacity:1}100%{transform:translateY(100vh) rotate(720deg);opacity:0}}
+@keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+.btn{cursor:pointer;border:none;outline:none;transition:all .15s;font-family:'DM Mono',monospace;}
+.btn:active{transform:scale(.95);}
+.hcard{transition:transform .12s;cursor:pointer;}
+.hcard:active{transform:scale(.96);}
+.tab{cursor:pointer;border:none;font-family:'DM Mono',monospace;transition:all .15s;outline:none;}
+.overlay{position:fixed;inset:0;background:#000000dd;z-index:100;display:flex;align-items:flex-end;}
+.sheet{width:100%;background:#0e0e1c;border-radius:20px 20px 0 0;max-height:92vh;overflow-y:auto;animation:slideUp .3s ease;padding-bottom:calc(24px + env(safe-area-inset-bottom));}
+.confetti-piece{position:fixed;border-radius:2px;animation:confetti 2.5s ease-in forwards;pointer-events:none;z-index:999;}
+.safe-pb{padding-bottom:calc(90px + env(safe-area-inset-bottom));}
+.gage-card{display:flex;align-items:center;gap:12px;padding:13px 14px;margin-bottom:8px;background:#120808;border-radius:12px;border:1px solid #7f1d1d;}
+.gage-card.done{background:#0e0e1c;border-color:#1f2937;opacity:.6;}
+.spinner{width:18px;height:18px;border:2px solid #1e1e35;border-top-color:#60a5fa;border-radius:50%;animation:spin .8s linear infinite;display:inline-block;vertical-align:middle;}
+/* Safe area header padding — fixes iPhone notch */
+.header-safe{padding-top:max(env(safe-area-inset-top), 16px);}
+</style>
+</head>
+<body>
+<div id="app" class="safe-pb"></div>
+<div id="confetti-container"></div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+import { getDatabase, ref, set, get, onValue, update }
+  from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+
+// ── FIREBASE INIT ─────────────────────────────────────────────────────────────
+const firebaseConfig = {
+  apiKey: "AIzaSyB3Ecvpa-NXf-2EVoccPQobLF5qaJjSAMY",
+  authDomain: "iphone-app-habits.firebaseapp.com",
+  databaseURL: "https://iphone-app-habits-default-rtdb.europe-west1.firebasedatabase.app",
+  projectId: "iphone-app-habits",
+  storageBucket: "iphone-app-habits.firebasestorage.app",
+  messagingSenderId: "343073132715",
+  appId: "1:343073132715:web:cccb66dae63571cc4627ee"
+};
+const fbApp = initializeApp(firebaseConfig);
+const db = getDatabase(fbApp);
+
+// ── PROFILES ──────────────────────────────────────────────────────────────────
+let currentProfile = localStorage.getItem("rituel-profile") || "anselme";
+
+function switchProfile(name) {
+  currentProfile = name;
+  localStorage.setItem("rituel-profile", name);
+  S = defaultState();
+  loadingData = true;
+  render();
+  subscribeToProfile();
+}
+
+function profileColor() { return currentProfile === "anselme" ? "#60a5fa" : "#f472b6"; }
+function otherProfile() { return currentProfile === "anselme" ? "hana" : "anselme"; }
+function otherColor()   { return currentProfile === "anselme" ? "#f472b6" : "#60a5fa"; }
+
+// ── HABITS CONFIG ─────────────────────────────────────────────────────────────
+const HABITS_ANSELME = [
+  {id:"foot",      emoji:"⚽", label:"Foot",      type:"weekly", target:2, color:"#34d399", xp:80,  positive:true,  note:"2×/sem"},
+  {id:"salle",     emoji:"🏋️", label:"Salle",     type:"weekly", target:4, color:"#60a5fa", xp:70,  positive:true,  note:"4×/sem"},
+  {id:"mobilite",  emoji:"🧘", label:"Mobilité",  type:"daily",  target:1, color:"#f472b6", xp:40,  positive:true,  note:"Quotidien"},
+  {id:"lecture",   emoji:"📖", label:"Lecture",   type:"daily",  target:1, color:"#fbbf24", xp:50,  positive:true,  note:"Quotidien"},
+  {id:"piano",     emoji:"🎹", label:"Piano",     type:"daily",  target:1, color:"#a78bfa", xp:50,  positive:true,  note:"Quotidien"},
+  {id:"alcool",    emoji:"🍷", label:"Alcool",    type:"weekly", target:1, color:"#f87171", xp:0,   positive:false, note:"Max 1×/sem", max:true},
+];
+
+const HABITS_HANA_DEFAULT = [
+  // Daily
+  {id:"clopes",  emoji:"🚭", label:"Clopes",               type:"daily",  target:1, color:"#34d399", xp:60, positive:true, note:"Max 10/jour"},
+  // Weekly
+  {id:"sport",   emoji:"🏃", label:"Sport",                type:"weekly", target:3, color:"#f472b6", xp:70, positive:true, note:"3×/sem"},
+  {id:"piano",   emoji:"🎹", label:"Piano",                type:"weekly", target:2, color:"#fbbf24", xp:60, positive:true, note:"2×/sem"},
+  {id:"cuisine", emoji:"👨‍🍳", label:"Cuisiner pour Anselme",type:"weekly", target:1, color:"#60a5fa", xp:50, positive:true, note:"1×/sem"},
+];
+
+function getHabits() {
+  return currentProfile === "anselme" ? HABITS_ANSELME : HABITS_HANA_DEFAULT;
+}
+
+// ── FORFEIT BANKS ─────────────────────────────────────────────────────────────
+const FORFEITS_ANSELME = {
+  piano:[
+    {id:"p1",emoji:"💰",label:"Tirelire",   task:()=>`Mettre ${rnd(1,20)}€ dans la tirelire`},
+    {id:"p2",emoji:"🎹",label:"Double",     task:()=>"Jouer 2× plus longtemps aujourd'hui"},
+    {id:"p3",emoji:"🎧",label:"Écoute",     task:()=>"30 min de musique sans rien faire d'autre"},
+  ],
+  lecture:[
+    {id:"l1",emoji:"💐",label:"Fleurs",     task:()=>"Aller acheter des fleurs pour Hana"},
+    {id:"l2",emoji:"🍽️",label:"Repas",      task:()=>"Cuisiner un repas pour Hana ce soir"},
+    {id:"l3",emoji:"📖",label:"Double",     task:()=>"Lire 2× plus longtemps aujourd'hui"},
+    {id:"l4",emoji:"📵",label:"No réseaux", task:()=>"Zéro réseaux sociaux de toute la journée"},
+  ],
+  mobilite:[
+    {id:"m1",emoji:"🌅",label:"Matin+soir", task:()=>"15 min étirements au réveil + 15 min au coucher"},
+    {id:"m2",emoji:"🚫",label:"No ascenseur",task:()=>"Pas d'ascenseur de toute la semaine"},
+  ],
+  alcool:[
+    {id:"a1",emoji:"🏃",label:"Run",         task:()=>"Courir dans les 24h"},
+    {id:"a2",emoji:"👑",label:"Journée Hana",task:()=>"Faire la journée que Hana veut — sans négocier"},
+    {id:"a3",emoji:"🚫",label:"No resto",    task:()=>"Aucun restaurant la semaine d'après"},
+    {id:"a4",emoji:"🥦",label:"Détox",       task:()=>"Légumes verts + viande uniquement demain"},
+  ],
+  sport:[
+    {id:"s1",emoji:"🥦",label:"Légumes",    task:()=>"Manger que des légumes demain"},
+    {id:"s2",emoji:"📺",label:"No série",   task:()=>"Pas de série/film ce soir"},
+    {id:"s3",emoji:"🏃",label:"Cardio+",    task:()=>`${rnd(15,30)} min de cardio dans les 48h`},
+    {id:"s4",emoji:"🚫",label:"No commande",task:()=>"Pas de restaurant ni commande cette semaine"},
+  ],
+};
+
+const FORFEITS_HANA = {
+  // 🚭 Clopes dépasse (2j consec)
+  clopes:[
+    {id:"hc1",emoji:"🚭",label:"No clopes matin",  task:()=>"Pas de cigarette avant midi demain"},
+    {id:"hc2",emoji:"🚬",label:"Max 2 avant taf",  task:()=>"Max 2 clopes avant d'aller au travail demain"},
+    {id:"hc3",emoji:"💰",label:"Tirelire",          task:()=>`Mettre ${rnd(1,10)}€ dans la tirelire`},
+    {id:"hc4",emoji:"📵",label:"Journée sans réseau",task:()=>"Journée sans réseaux sociaux"},
+  ],
+  // 🏃 Sport manqué (2j consec)
+  sport:[
+    {id:"hs1",emoji:"💰",label:"Tirelire",          task:()=>`Mettre ${rnd(1,10)}€ dans la tirelire`},
+    {id:"hs2",emoji:"📺",label:"No série",           task:()=>"Pas de série/film ce soir"},
+    {id:"hs3",emoji:"📵",label:"No écran dodo",      task:()=>"No écran 30min avant dodo toute la semaine"},
+    {id:"hs4",emoji:"🍱",label:"Repas Anselme",      task:()=>"Préparer des repas d'avance du midi à Anselme"},
+  ],
+  // 🎹 Piano manqué (2j consec)
+  piano:[
+    {id:"hp1",emoji:"🎹",label:"Double piano",       task:()=>"Jouer 2× plus longtemps demain"},
+    {id:"hp2",emoji:"💰",label:"Tirelire",           task:()=>`Mettre ${rnd(1,10)}€ dans la tirelire`},
+  ],
+  // 👨‍🍳 Cuisine manquée (semaine)
+  cuisine:[
+    {id:"hcu1",emoji:"🍱",label:"Repas d'avance",   task:()=>"Préparer des repas d'avance du midi à Anselme"},
+    {id:"hcu2",emoji:"🧹",label:"Ranger",            task:()=>"Ranger un espace de la maison"},
+    {id:"hcu3",emoji:"📈",label:"Budget",            task:()=>"Se renseigner sur comment placer son argent (1 article/vidéo)"},
+    {id:"hcu4",emoji:"💰",label:"Tirelire",          task:()=>`Mettre ${rnd(1,10)}€ dans la tirelire`},
+  ],
+};
+
+function getForfeits() {
+  return currentProfile === "anselme" ? FORFEITS_ANSELME : FORFEITS_HANA;
+}
+
+// ── CONSTANTS ─────────────────────────────────────────────────────────────────
+const LEVELS = [
+  {level:1,name:"Rookie",   min:0,    color:"#6b7280"},
+  {level:2,name:"Engagé",   min:500,  color:"#34d399"},
+  {level:3,name:"Régulier", min:1200, color:"#60a5fa"},
+  {level:4,name:"Solide",   min:2500, color:"#f59e0b"},
+  {level:5,name:"Élite",    min:4500, color:"#f472b6"},
+  {level:6,name:"Légende",  min:8000, color:"#fbbf24"},
+];
+
+const CHECKIN_PROMPTS = [
+  "Qu'est-ce qui t'a bloqué aujourd'hui ?",
+  "Comment tu te sens par rapport à tes habitudes ?",
+  "Quelle habitude est la plus difficile ?",
+  "C'est quoi ton intention pour demain ?",
+  "Qu'est-ce que tu aurais pu mieux faire ?",
+];
+
+// ── STATE ─────────────────────────────────────────────────────────────────────
+function defaultState() {
+  return {
+    logs:{}, forfeitDone:{}, forfeitHistory:[], checkins:{},
+    vacationMode:{}, piggyBank:0, todos:[], forfeitSeeds:{},
+    view:"today", modal:null, weekOffset:0,
+  };
+}
+
+let S = defaultState();
+let otherS = { logs:{}, piggyBank:0 }; // other profile data for VS
+let loadingData = true;
+let saveTimer = null;
+
+// ── FIREBASE SYNC ─────────────────────────────────────────────────────────────
+function dbPath(profile) {
+  return `profiles/${profile}`;
+}
+
+function subscribeToProfile() {
+  // Listen to current profile in real-time
+  const profileRef = ref(db, dbPath(currentProfile));
+  onValue(profileRef, (snapshot) => {
+    const data = snapshot.val();
+    if (data) {
+      S.logs          = data.logs          || {};
+      S.forfeitDone   = data.forfeitDone   || {};
+      S.forfeitHistory= data.forfeitHistory|| [];
+      S.checkins      = data.checkins      || {};
+      S.vacationMode  = data.vacationMode  || {};
+      S.piggyBank     = data.piggyBank     || 0;
+      S.todos         = data.todos         || [];
+      S.forfeitSeeds  = data.forfeitSeeds  || {};
+    }
+    loadingData = false;
+    render();
+  });
+
+  // Listen to other profile for VS comparison (read-only)
+  const otherRef = ref(db, dbPath(otherProfile()));
+  onValue(otherRef, (snapshot) => {
+    const data = snapshot.val();
+    if (data) {
+      otherS.logs     = data.logs     || {};
+      otherS.piggyBank= data.piggyBank|| 0;
+    }
+    if (!loadingData) render();
+  });
+}
+
+// Debounced save — batches rapid updates
+function saveToFirebase() {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    try {
+      await set(ref(db, dbPath(currentProfile)), {
+        logs:           S.logs,
+        forfeitDone:    S.forfeitDone,
+        forfeitHistory: S.forfeitHistory,
+        checkins:       S.checkins,
+        vacationMode:   S.vacationMode,
+        piggyBank:      S.piggyBank,
+        todos:          S.todos,
+        forfeitSeeds:   S.forfeitSeeds,
+        updatedAt:      new Date().toISOString(),
+      });
+    } catch(e) {
+      showToast("Erreur de sync Firebase","#f87171");
+    }
+  }, 600);
+}
+
+// ── UTILS ─────────────────────────────────────────────────────────────────────
+function rnd(a,b){return Math.floor(Math.random()*(b-a+1))+a;}
+function fmt(d){return d.toISOString().split("T")[0];}
+function today(){const d=new Date();d.setHours(0,0,0,0);return d;}
+function addDays(d,n){const r=new Date(d);r.setDate(r.getDate()+n);return r;}
+function parseDate(s){const d=new Date(s);d.setHours(0,0,0,0);return d;}
+
+function weekDays(base) {
+  const now=base?new Date(base):today();now.setHours(0,0,0,0);
+  const dow=now.getDay()||7;const mon=new Date(now);mon.setDate(now.getDate()-dow+1);
+  return Array.from({length:7},(_,i)=>addDays(mon,i));
+}
+function weekKey(d){
+  const dt=new Date(d);dt.setHours(0,0,0,0);const day=dt.getDay()||7;
+  dt.setDate(dt.getDate()+4-day);const y=dt.getFullYear();
+  const w=Math.ceil(((dt-new Date(y,0,1))/86400000+1)/7);
+  return `${y}-W${String(w).padStart(2,"0")}`;
+}
+function weekCount(logs,id,base){
+  return weekDays(base).reduce((a,d)=>a+((logs[fmt(d)]||{})[id]||0),0);
+}
+function streak(logs,id){
+  let s=0;const d=today();
+  while(s<1000){if((logs[fmt(d)]||{})[id]){s++;d.setDate(d.getDate()-1);}else break;}
+  return s;
+}
+function bestStreak(logs,id){
+  const keys=Object.keys(logs).sort();let best=0,cur=0,prev=null;
+  keys.forEach(k=>{
+    if((logs[k]||{})[id]){
+      cur=prev&&fmt(addDays(parseDate(prev),1))===k?cur+1:1;
+      best=Math.max(best,cur);prev=k;
+    }else{cur=0;prev=null;}
+  });
+  return best;
+}
+function getLevel(xp){return[...LEVELS].reverse().find(l=>xp>=l.min)||LEVELS[0];}
+function totalXP(logs,habits){
+  let xp=0;
+  Object.values(logs).forEach(day=>{habits.forEach(h=>{if(h.positive&&(day[h.id]||0)>0)xp+=h.xp;});});
+  return xp;
+}
+function isPerfectDay(logs,dateKey,habits){
+  return habits.filter(h=>h.positive&&h.type==="daily").every(h=>(logs[dateKey]||{})[h.id]);
+}
+function isPerfectWeek(logs,base,habits){
+  const days=weekDays(base);
+  return habits.filter(h=>h.positive&&h.type==="daily").every(h=>days.every(d=>(logs[fmt(d)]||{})[h.id]))
+    && habits.filter(h=>h.positive&&h.type==="weekly").every(h=>weekCount(logs,h.id,base)>=h.target)
+    && weekCount(logs,"alcool",base)<=1;
+}
+function isInVacation(id){return !!(S.vacationMode[id]&&S.vacationMode[id].active);}
+
+function weeklyScore(logs,habits) {
+  const days=weekDays(today());
+  const dailyH=habits.filter(h=>h.positive&&h.type==="daily");
+  const weeklyH=habits.filter(h=>h.positive&&h.type==="weekly");
+  let done=0,total=0;
+  dailyH.forEach(h=>{days.forEach(d=>{total++;if((logs[fmt(d)]||{})[h.id])done++;});});
+  weeklyH.forEach(h=>{total+=h.target;done+=Math.min(h.target,weekCount(logs,h.id));});
+  return total>0?Math.round((done/total)*100):0;
+}
+
+// ── FORFEIT ENGINE ────────────────────────────────────────────────────────────
+function getSeedFor(key, pool) {
+  if (!S.forfeitSeeds[key]) {
+    S.forfeitSeeds[key] = {pickedId:pool[rnd(0,pool.length-1)].id, amount:rnd(1,20)};
+    saveToFirebase();
+  }
+  return S.forfeitSeeds[key];
+}
+
+function computeActiveForfeits() {
+  const now=today(); const habits=getHabits(); const bank=getForfeits();
+  const forfeits=[];
+  const wk=weekKey(now);
+
+  function addIf(cond, cat, key) {
+    if(!cond) return;
+    const pool=bank[cat]; if(!pool) return;
+    const seed=getSeedFor(key,pool);
+    const template=pool.find(x=>x.id===seed.pickedId)||pool[0];
+    let taskText=template.task();
+    if(taskText.match(/tirelire/i)||taskText.match(/€/)) taskText=`Mettre ${seed.amount}€ dans la tirelire`;
+    forfeits.push({instanceId:key,category:cat,emoji:template.emoji,label:template.label,
+      task:taskText,done:!!S.forfeitDone[key]});
+  }
+
+  // Un jour est "utilisé" si au moins une habitude a été cochée ce jour-là
+  // OU si le jour a une entrée explicite dans les logs
+  function dayWasUsed(dateStr){
+    const d=S.logs[dateStr];
+    if(!d) return false;
+    return Object.values(d).some(v=>v>0);
+  }
+
+  // 2j consécutifs manqués : hier et avant-hier UTILISÉS mais habitude non cochée
+  function check2ConsecMiss(habitId){
+    // Si mode vacances actif pour cette habitude → jamais de gage
+    if(isInVacation(habitId)) return false;
+    const yk=fmt(addDays(now,-1));
+    const t2k=fmt(addDays(now,-2));
+    const v1=(S.logs[yk]||{})[habitId]||0;
+    const v2=(S.logs[t2k]||{})[habitId]||0;
+    return dayWasUsed(yk) && dayWasUsed(t2k) && !v1 && !v2;
+  }
+
+  if(currentProfile==="anselme"){
+    // Daily habits: 2 jours consécutifs manqués (hier + avant-hier)
+    habits.filter(h=>h.positive&&h.type==="daily").forEach(h=>{
+      if(check2ConsecMiss(h.id)){
+        addIf(true, h.id, `${h.id}-miss-${fmt(addDays(now,-1))}`);
+      }
+    });
+    // Alcool over limit
+    addIf(weekCount(S.logs,"alcool")>1,"alcool",`alcool-over-${wk}`);
+    // Sport <6 on Monday for last week
+    if(now.getDay()===1){
+      const lm=addDays(now,-7);
+      if(!isInVacation("foot")&&!isInVacation("salle"))
+        addIf(weekCount(S.logs,"foot",lm)+weekCount(S.logs,"salle",lm)<6,"sport",`sport-${weekKey(lm)}`);
+    }
+  }
+
+  if(currentProfile==="hana"){
+    // Clopes: 2j consécutifs manqués
+    if(check2ConsecMiss("clopes")){
+      addIf(true,"clopes",`clopes-miss-${fmt(addDays(now,-1))}`);
+    }
+    // Weekly manqués: vérifiés le lundi pour la semaine passée
+    if(now.getDay()===1){
+      const lm=addDays(now,-7);
+      if(!isInVacation("sport"))   addIf(weekCount(S.logs,"sport",lm)<3,  "sport",  `sport-hana-${weekKey(lm)}`);
+      if(!isInVacation("piano"))   addIf(weekCount(S.logs,"piano",lm)<2,  "piano",  `piano-hana-${weekKey(lm)}`);
+      if(!isInVacation("cuisine")) addIf(weekCount(S.logs,"cuisine",lm)<1,"cuisine",`cuisine-hana-${weekKey(lm)}`);
+    }
+  }
+
+  return forfeits;
+}
+
+function archiveForfeit(f) {
+  if(!S.forfeitHistory.find(h=>h.instanceId===f.instanceId)){
+    S.forfeitHistory.push({...f,done:true});
+    const m=f.task.match(/(\d+)€/);
+    if(m) S.piggyBank+=parseInt(m[1]);
+  }
+}
+
+// ── CONFETTI & TOAST ──────────────────────────────────────────────────────────
+function launchConfetti() {
+  const colors=["#34d399","#60a5fa","#f472b6","#fbbf24","#a78bfa","#f87171"];
+  const c=document.getElementById("confetti-container");
+  for(let i=0;i<50;i++){
+    const el=document.createElement("div");el.className="confetti-piece";
+    el.style.cssText=`left:${rnd(5,95)}vw;top:-20px;background:${colors[rnd(0,5)]};
+      animation-delay:${rnd(0,1000)}ms;animation-duration:${rnd(2000,3500)}ms;
+      width:${rnd(8,14)}px;height:${rnd(8,14)}px;border-radius:${rnd(0,1)?"50%":"2px"};`;
+    c.appendChild(el);setTimeout(()=>el.remove(),4500);
+  }
+}
+let _tt=null;
+function showToast(msg,color,ms=2800) {
+  let t=document.getElementById("_toast");
+  if(!t){t=document.createElement("div");t.id="_toast";document.body.appendChild(t);}
+  t.style.cssText=`position:fixed;top:max(env(safe-area-inset-top),20px);left:50%;transform:translateX(-50%);
+    background:${color||"#1f2937"};color:#fff;padding:11px 20px;border-radius:12px;
+    font-family:'DM Mono',monospace;font-size:13px;z-index:500;box-shadow:0 8px 32px #0008;
+    animation:toastIn .25s ease;white-space:nowrap;max-width:90vw;text-align:center;`;
+  t.textContent=msg;
+  if(_tt)clearTimeout(_tt);_tt=setTimeout(()=>{if(t)t.remove();},ms);
+}
+
+// ── RENDER ────────────────────────────────────────────────────────────────────
+function render() {
+  document.getElementById("app").innerHTML = buildApp();
+}
+
+function buildApp() {
+  if (loadingData) return buildLoading();
+  const now=today();const tk=fmt(now);const habits=getHabits();
+  const xp=totalXP(S.logs,habits);const lvl=getLevel(xp);
+  const nextLvl=LEVELS.find(l=>l.min>xp);
+  const pct=nextLvl?Math.round(((xp-lvl.min)/(nextLvl.min-lvl.min))*100):100;
+  const dailyH=habits.filter(h=>h.positive&&h.type==="daily");
+  const todayDone=dailyH.filter(h=>(S.logs[tk]||{})[h.id]).length;
+  const todayPct=dailyH.length?Math.round((todayDone/dailyH.length)*100):0;
+  const perfDay=isPerfectDay(S.logs,tk,habits);
+  const activeForfeits=computeActiveForfeits();
+  const pendingF=activeForfeits.filter(f=>!f.done);
+  const pc=profileColor();
+
+  return `
+  <!-- HEADER with safe area fix -->
+  <div class="header-safe" style="padding-left:20px;padding-right:20px;padding-bottom:0;background:linear-gradient(180deg,#0d0d20,#080810);">
+
+    <!-- Profile switcher -->
+    <div style="display:flex;gap:6px;margin-bottom:12px;">
+      ${["anselme","hana"].map(p=>`
+        <button class="btn" onclick="switchProfile('${p}')"
+          style="flex:1;padding:8px;border-radius:10px;font-size:11px;letter-spacing:2px;
+            background:${currentProfile===p?pc:"#0e0e1c"};
+            color:${currentProfile===p?"#000":"#374151"};
+            border:${currentProfile===p?"none":"1px solid #1e1e35"};">
+          ${p==="anselme"?"ANSELME":"HANA"}
+        </button>`).join("")}
+    </div>
+
+    <!-- Title row -->
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <div class="bb" style="font-size:32px;letter-spacing:4px;color:#fff;line-height:1;">
+        RITUEL<span style="color:${pc};">.</span>
+      </div>
+      <div style="text-align:right;">
+        <div style="font-size:10px;color:#374151;letter-spacing:1px;">${now.toLocaleDateString("fr-FR",{weekday:"short",day:"numeric",month:"short"}).toUpperCase()}</div>
+        <div class="bb" style="font-size:20px;color:${perfDay?"#fbbf24":todayPct===100?"#34d399":todayPct>60?"#f59e0b":"#f87171"};">
+          ${perfDay?"⭐ PERFECT":todayPct+"% TODAY"}
+        </div>
+      </div>
+    </div>
+
+    <!-- XP bar -->
+    <div style="margin-top:12px;padding-bottom:14px;border-bottom:1px solid #1e1e35;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:7px;">
+        <div>
+          <div class="bb" style="font-size:20px;letter-spacing:2px;color:${lvl.color};line-height:1;">LVL ${lvl.level} — ${lvl.name}</div>
+          <div style="font-size:11px;color:#374151;margin-top:2px;">${xp.toLocaleString()} XP${nextLvl?` · ${(nextLvl.min-xp).toLocaleString()} pour LVL ${lvl.level+1}`:""}</div>
+        </div>
+        <div style="display:flex;gap:7px;align-items:center;">
+          ${pendingF.length>0?`<div style="background:#7f1d1d;border:1px solid #f87171;border-radius:8px;padding:3px 8px;font-size:11px;color:#fca5a5;">⚡${pendingF.length}</div>`:""}
+          <div onclick="openModal('bank')" style="cursor:pointer;background:#1a1a2e;border:1px solid #2d2d4e;border-radius:8px;padding:3px 8px;font-size:11px;color:#fbbf24;">🐷${S.piggyBank}€</div>
+        </div>
+      </div>
+      <div style="height:4px;background:#1a1a2e;border-radius:2px;overflow:hidden;">
+        <div style="height:100%;width:${pct}%;background:linear-gradient(90deg,${lvl.color}55,${lvl.color});border-radius:2px;transition:width .6s;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- NAV -->
+  <div style="display:flex;gap:5px;padding:12px 20px 10px;position:sticky;top:0;background:#080810;z-index:40;">
+    ${["today","week","stats","todo"].map(v=>`
+      <button class="tab" onclick="setView('${v}')"
+        style="flex:1;padding:8px 0;border-radius:10px;font-size:10px;letter-spacing:1px;
+          background:${S.view===v?pc:"#0e0e1c"};color:${S.view===v?"#000":"#4b5563"};
+          border:${S.view===v?"none":"1px solid #1e1e35"};">
+        ${v==="today"?"AUJOURD'HUI":v==="week"?"SEMAINE":v==="stats"?"STATS":"TODO"}
+      </button>`).join("")}
+  </div>
+
+  <!-- CONTENT -->
+  <div style="padding:4px 20px 0;">
+    ${S.view==="today"?buildToday(now,tk,activeForfeits,habits,pc):""}
+    ${S.view==="week"?buildWeek(getWeekBase(),tk,habits,pc):""}
+    ${S.view==="stats"?buildStats(xp,habits,pc):""}
+    ${S.view==="todo"?buildTodo():""}
+  </div>
+
+  <!-- FABs -->
+  <button class="btn" onclick="openModal('drawer')"
+    style="position:fixed;bottom:calc(24px + env(safe-area-inset-bottom));right:20px;
+      width:52px;height:52px;border-radius:50%;background:linear-gradient(135deg,#f87171,#dc2626);
+      color:#fff;font-size:20px;box-shadow:0 4px 20px #f8717166;z-index:50;
+      display:flex;align-items:center;justify-content:center;">⚡</button>
+
+  ${currentProfile==="anselme"?`
+  <button class="btn" onclick="window.open('sport.html','_blank')"
+    style="position:fixed;bottom:calc(24px + env(safe-area-inset-bottom));left:20px;
+      width:52px;height:52px;border-radius:50%;background:linear-gradient(135deg,#60a5fa,#2563eb);
+      color:#fff;font-size:20px;box-shadow:0 4px 20px #60a5fa66;z-index:50;
+      display:flex;align-items:center;justify-content:center;">🏋️</button>`:""}
+
+  ${buildModal(activeForfeits,habits,pc)}`;
+}
+
+function buildLoading() {
+  return `<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;gap:16px;">
+    <div class="bb" style="font-size:36px;letter-spacing:4px;color:#fff;">RITUEL<span style="color:#60a5fa;">.</span></div>
+    <div style="display:flex;gap:8px;align-items:center;color:#4b5563;font-size:12px;">
+      <div class="spinner"></div> Connexion…
+    </div>
+  </div>`;
+}
+
+// ── TODAY ─────────────────────────────────────────────────────────────────────
+function buildToday(now,tk,activeForfeits,habits,pc) {
+  const perfDay=isPerfectDay(S.logs,tk,habits);
+  const pendingF=activeForfeits.filter(f=>!f.done);
+  let html="";
+
+  // Forfeits as tasks
+  if(activeForfeits.length>0){
+    html+=`<div style="margin-bottom:14px;">
+      <div style="font-size:10px;color:#f87171;letter-spacing:2px;margin-bottom:8px;">
+        ⚡ GAGES EN COURS ${pendingF.length>0?`<span style="background:#7f1d1d;color:#fca5a5;padding:1px 8px;border-radius:99px;font-size:9px;margin-left:6px;">${pendingF.length} À FAIRE</span>`:""}
+      </div>`;
+    activeForfeits.forEach((f,i)=>{
+      html+=`<div class="gage-card ${f.done?"done":""}" style="animation:fadeUp .2s ${i*40}ms both;">
+        <div onclick="toggleForfeitDone('${f.instanceId}')"
+          style="width:36px;height:36px;border-radius:10px;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:18px;cursor:pointer;
+            background:${f.done?"#1f2937":"#3f0000"};border:2px solid ${f.done?"#374151":"#f87171"};">
+          ${f.done?"✓":f.emoji}
+        </div>
+        <div style="flex:1;min-width:0;">
+          <div style="font-size:10px;color:#6b7280;text-transform:uppercase;letter-spacing:1px;margin-bottom:3px;">${f.category} — gage</div>
+          <div style="font-size:13px;color:${f.done?"#4b5563":"#fca5a5"};${f.done?"text-decoration:line-through;":""}">${f.task}</div>
+        </div>
+        ${!f.done?`<div onclick="toggleForfeitDone('${f.instanceId}')" style="cursor:pointer;font-size:10px;color:#6b7280;padding:5px 9px;background:#1f0808;border:1px solid #7f1d1d;border-radius:8px;flex-shrink:0;">FAIT ✓</div>`:""}
+      </div>`;
+    });
+    html+="</div>";
+  }
+
+  if(perfDay&&pendingF.length===0){
+    html+=`<div style="background:linear-gradient(135deg,#fbbf2422,#f59e0b22);border:1px solid #fbbf24;border-radius:12px;padding:14px;margin-bottom:14px;text-align:center;">
+      <div class="bb" style="font-size:22px;color:#fbbf24;letter-spacing:2px;">⭐ PERFECT DAY !</div>
+    </div>`;
+  }
+
+  // Weekly habits cards in Today view
+  if(currentProfile==="anselme"){
+    const foot=weekCount(S.logs,"foot"),salle=weekCount(S.logs,"salle"),sportT=foot+salle;
+    html+=`<div style="background:#0e0e1c;border-radius:12px;padding:14px;margin-bottom:14px;border:1px solid ${sportT>=6?"#34d39944":sportT>=4?"#f59e0b44":"#f8717144"};">
+      <div style="font-size:10px;color:#4b5563;letter-spacing:1px;margin-bottom:10px;">SPORT — OBJECTIF SEMAINE</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+        ${buildSportCard("foot","⚽","Foot",foot,2,"#34d399",tk)}
+        ${buildSportCard("salle","🏋️","Salle",salle,4,"#60a5fa",tk)}
+      </div>
+      <div class="bb" style="font-size:18px;color:${sportT>=6?"#34d399":sportT>=4?"#f59e0b":"#f87171"};">${sportT}/6 séances · <span style="font-size:12px;font-family:'DM Mono',monospace;">🏋️ ouvre la séance</span></div>
+    </div>`;
+  }
+
+  if(currentProfile==="hana"){
+    // Weekly habits as tappable cards for Hana
+    const weeklyH=habits.filter(h=>h.type==="weekly"&&h.positive);
+    html+=`<div style="background:#0e0e1c;border-radius:12px;padding:14px;margin-bottom:14px;border:1px solid #1e1e35;">
+      <div style="font-size:10px;color:#4b5563;letter-spacing:1px;margin-bottom:10px;">OBJECTIFS SEMAINE</div>
+      <div style="display:grid;grid-template-columns:repeat(${weeklyH.length},1fr);gap:8px;">
+        ${weeklyH.map(h=>{
+          const count=weekCount(S.logs,h.id);
+          const ok=count>=h.target;
+          const doneToday=(S.logs[tk]||{})[h.id]||0;
+          return `<div onclick="toggleHabit('${h.id}')" class="hcard"
+            style="background:${doneToday?h.color+"1a":"#0a0a14"};border:1px solid ${ok?h.color+"44":doneToday?h.color+"33":"#1e1e35"};border-radius:10px;padding:12px;text-align:center;">
+            <div style="font-size:20px;margin-bottom:4px;">${h.emoji}</div>
+            <div style="font-size:11px;color:${ok?h.color:"#6b7280"};margin-bottom:4px;">${h.label}</div>
+            <div class="bb" style="font-size:20px;color:${ok?h.color:count>0?"#f59e0b":"#374151"};">${count}/${h.target}</div>
+            <div style="font-size:10px;color:#374151;margin-top:4px;">${doneToday?"✓ fait auj.":"tap = séance"}</div>
+          </div>`;
+        }).join("")}
+      </div>
+    </div>`;
+  }
+
+  // Alcool (Anselme only) / Clopes Hana handled as daily habit
+  if(currentProfile==="anselme"){
+    const alcoolW=weekCount(S.logs,"alcool");
+    const alcoolOver=alcoolW>1,alcoolOk=alcoolW===0;
+    const todayAlc=(S.logs[tk]||{}).alcool||0;
+    html+=`<div style="background:#0e0e1c;border-radius:12px;padding:14px;margin-bottom:14px;border:1px solid ${alcoolOver?"#7f1d1d":alcoolOk?"#34d39933":"#f59e0b44"};">
+      <div style="font-size:10px;color:#4b5563;letter-spacing:1px;margin-bottom:8px;">🍷 ALCOOL — MAX 1×/SEM</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div class="bb" style="font-size:18px;color:${alcoolOver?"#f87171":alcoolOk?"#34d399":"#f59e0b"};">
+          ${alcoolOk?"CLEAN ✓":alcoolW===1?"1× — LIMITE":alcoolW+"× — GAGE ⚡"}
+        </div>
+        <button onclick="toggleAlcool()" class="btn"
+          style="width:40px;height:40px;border-radius:50%;font-size:18px;
+            background:${todayAlc?"#f8717133":"#1a1a2e"};border:2px solid ${todayAlc?"#f87171":"#374151"};">
+          ${todayAlc?"🍷":"○"}
+        </button>
+      </div>
+    </div>`;
+  }
+
+  // Daily habits
+  habits.filter(h=>h.positive&&h.type==="daily").forEach((h,i)=>{
+    const done=(S.logs[tk]||{})[h.id]||0,ok=done>=h.target;
+    const s=streak(S.logs,h.id),inVac=isInVacation(h.id);
+    html+=`<div class="hcard" onclick="${inVac?"":"toggleHabit('"+h.id+"')"}"
+      style="display:flex;align-items:center;gap:14px;padding:14px;margin-bottom:10px;
+        background:#0e0e1c;border-radius:14px;border:1px solid ${inVac?"#1e1e35":ok?h.color+"44":"#1e1e35"};
+        animation:fadeUp .3s ${i*50}ms both;opacity:${inVac?.5:1};">
+      <div style="width:44px;height:44px;border-radius:12px;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:22px;
+        background:${ok?h.color+"1a":"#111827"};border:2px solid ${ok?h.color:"#2d3748"};">
+        ${inVac?"🏖️":ok?"✓":h.emoji}
+      </div>
+      <div style="flex:1;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
+          <span style="font-size:14px;color:${ok?"#f1f5f9":"#9ca3af"};">${h.label}</span>
+          <div style="display:flex;gap:6px;align-items:center;">
+            ${s>1?`<span style="font-size:11px;color:#f59e0b;">🔥${s}j</span>`:""}
+            <span style="font-size:10px;color:#2d3748;">+${h.xp}xp</span>
+            <span style="font-size:13px;color:${h.color};font-weight:600;">${ok?"✓":"—"}</span>
+          </div>
+        </div>
+        <div style="height:2px;background:#1a1a2e;border-radius:1px;overflow:hidden;">
+          <div style="height:100%;width:${ok?100:0}%;background:${h.color};border-radius:1px;transition:width .4s;"></div>
+        </div>
+      </div>
+    </div>`;
+  });
+
+  // Check-in
+  const hasCi=!!S.checkins[tk];
+  html+=`<div onclick="openModal('checkin')" style="cursor:pointer;margin-top:4px;padding:13px 14px;background:#0e0e1c;border-radius:12px;border:1px solid ${hasCi?"#34d39944":"#1e1e35"};display:flex;align-items:center;gap:12px;">
+    <div style="font-size:22px;">${hasCi?"✅":"📝"}</div>
+    <div>
+      <div style="font-size:13px;color:${hasCi?"#34d399":"#6b7280"};">Check-in du soir</div>
+      <div style="font-size:11px;color:#374151;margin-top:2px;">${hasCi?`"${S.checkins[tk].substring(0,40)}..."`:CHECKIN_PROMPTS[new Date().getDay()%CHECKIN_PROMPTS.length]}</div>
+    </div>
+  </div>`;
+  return html;
+}
+
+function buildSportCard(id,emoji,label,count,target,color,tk){
+  const doneToday=(S.logs[tk]||{})[id]||0;const ok=count>=target;
+  return`<div onclick="toggleHabit('${id}')" class="hcard"
+    style="background:${doneToday?"#0d1a12":"#0a0a14"};border:1px solid ${ok?color+"44":doneToday?color+"33":"#1e1e35"};border-radius:10px;padding:12px;text-align:center;">
+    <div style="font-size:20px;margin-bottom:4px;">${emoji}</div>
+    <div style="font-size:11px;color:${ok?color:"#6b7280"};">${label}</div>
+    <div class="bb" style="font-size:20px;color:${ok?color:count>0?"#f59e0b":"#374151"};">${count}/${target}</div>
+    <div style="font-size:10px;color:#374151;margin-top:4px;">${doneToday?"✓ fait auj.":"tap = séance"}</div>
+  </div>`;
+}
+
+// ── WEEK ──────────────────────────────────────────────────────────────────────
+function getWeekBase(){
+  const d=new Date();d.setHours(0,0,0,0);
+  d.setDate(d.getDate()+(S.weekOffset||0)*7);
+  return d;
+}
+
+function buildWeek(base,tk,habits,pc){
+  const now=today();
+  const wdays=weekDays(base);const DL=["L","M","M","J","V","S","D"];
+  const perfWeek=isPerfectWeek(S.logs,base,habits);
+  const isCurrentWeek=(S.weekOffset||0)===0;
+
+  // Week label
+  const mon=wdays[0],sun=wdays[6];
+  const weekLabel=mon.toLocaleDateString("fr-FR",{day:"numeric",month:"short"})+" – "+sun.toLocaleDateString("fr-FR",{day:"numeric",month:"short"});
+
+  let html="";
+
+  // Navigation
+  html+=`<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
+    <button class="btn" id="week-prev"
+      style="width:36px;height:36px;border-radius:10px;background:#0e0e1c;border:1px solid #1e1e35;color:#9ca3af;font-size:18px;">‹</button>
+    <div style="text-align:center;">
+      <div style="font-size:12px;color:${isCurrentWeek?pc:"#9ca3af"};font-weight:500;">${isCurrentWeek?"CETTE SEMAINE":weekLabel}</div>
+      ${!isCurrentWeek?`<button class="btn" id="week-reset"
+        style="font-size:10px;color:#4b5563;background:none;border:none;margin-top:2px;text-decoration:underline;cursor:pointer;">
+        Revenir à maintenant
+      </button>`:""}
+    </div>
+    <button class="btn" id="week-next" ${isCurrentWeek?"disabled":""}
+      style="width:36px;height:36px;border-radius:10px;background:#0e0e1c;border:1px solid #1e1e35;color:${isCurrentWeek?"#2d3748":"#9ca3af"};font-size:18px;opacity:${isCurrentWeek?.3:1};">›</button>
+  </div>`;
+
+  if(perfWeek){html+=`<div style="background:linear-gradient(135deg,#fbbf2422,#f59e0b22);border:1px solid #fbbf24;border-radius:12px;padding:14px;margin-bottom:14px;text-align:center;">
+    <div class="bb" style="font-size:20px;color:#fbbf24;letter-spacing:2px;">🏆 PERFECT WEEK !</div></div>`;}
+
+  html+=`<div style="overflow-x:auto;-webkit-overflow-scrolling:touch;"><div style="min-width:320px;">
+    <div style="display:grid;grid-template-columns:68px repeat(7,1fr);gap:4px;margin-bottom:10px;"><div></div>
+      ${wdays.map((d,i)=>{
+        const isT=fmt(d)===tk,isPast=d<now,isFut=d>now;
+        const perf=(isPast||isT)&&isPerfectDay(S.logs,fmt(d),habits);
+        return`<div style="text-align:center;font-size:10px;color:${isT?pc:isFut?"#2d3748":"#6b7280"}">
+          ${perf?"⭐":DL[i]}<br>
+          <span class="bb" style="font-size:15px;color:${isT?pc:isFut?"#2d3748":"#9ca3af"};">${d.getDate()}</span>
+        </div>`;
+      }).join("")}
+    </div>
+    ${habits.map(h=>`
+      <div style="display:grid;grid-template-columns:68px repeat(7,1fr);gap:4px;margin-bottom:5px;align-items:center;">
+        <div style="font-size:10px;color:#6b7280;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${h.emoji} ${h.label}</div>
+        ${wdays.map((d,i)=>{
+          const k=fmt(d),isFut=d>now,val=(S.logs[k]||{})[h.id]||0,isAlc=h.id==="alcool";
+          return`<button class="btn" ${isFut?"disabled":""} onclick="toggleOnDate('${h.id}','${k}')"
+            style="height:32px;border-radius:8px;
+              background:${val?(isAlc?"#f8717133":h.color+"2a"):"#0e0e1c"};
+              border:1px solid ${val?(isAlc?"#f87171":h.color):"#1e1e35"};
+              color:${val?(isAlc?"#f87171":h.color):"#374151"};
+              opacity:${isFut?.2:1};width:100%;font-size:12px;">
+            ${val?(isAlc?"🍷":"✓"):""}
+          </button>`;
+        }).join("")}
+      </div>`).join("")}
+  </div></div>
+  <div style="margin-top:14px;display:flex;flex-direction:column;gap:7px;">
+    ${habits.map(h=>{
+      const done=weekCount(S.logs,h.id,base),ok=h.max?done<=h.target:done>=h.target,over=h.max&&done>h.target;
+      return`<div style="display:flex;justify-content:space-between;align-items:center;padding:9px 13px;background:#0e0e1c;border-radius:10px;border:1px solid ${over?"#7f1d1d":ok?h.color+"44":"#1e1e35"}">
+        <span style="font-size:12px;">${h.emoji} ${h.label} <span style="font-size:10px;color:#4b5563;">${h.note}</span></span>
+        <span style="font-size:12px;color:${over?"#f87171":ok?h.color:"#4b5563"}">${h.type==="weekly"?`${done}/${h.target}`:done+"j"} ${ok&&!over?"✓":over?"⚡":""}</span>
+      </div>`;
+    }).join("")}
+  </div>`;
+  return html;
+}
+
+// ── STATS ─────────────────────────────────────────────────────────────────────
+function buildStats(xp,habits,pc){
+  const lvl=getLevel(xp);
+  const allKeys=Object.keys(S.logs);
+  const perfectDays=allKeys.filter(k=>isPerfectDay(S.logs,k,habits)).length;
+  const myScore=weeklyScore(S.logs,habits);
+  const otherHabits=otherProfile()==="anselme"?HABITS_ANSELME:HABITS_HANA_DEFAULT;
+  const theirScore=weeklyScore(otherS.logs,otherHabits);
+  const myBestStreak=Math.max(0,...habits.filter(h=>h.positive).map(h=>streak(S.logs,h.id)));
+  const theirBestStreak=Math.max(0,...otherHabits.filter(h=>h.positive).map(h=>streak(otherS.logs,h.id)));
+  const oc=otherColor();
+  const otherLabel=otherProfile()==="anselme"?"ANSELME":"HANA";
+
+  return`
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
+    <div style="grid-column:1/-1;background:#0e0e1c;border:1px solid #1e1e35;border-radius:14px;padding:16px;">
+      <div style="font-size:10px;color:#4b5563;letter-spacing:2px;margin-bottom:4px;">XP TOTAL</div>
+      <div class="bb" style="font-size:48px;color:${lvl.color};line-height:1;">${xp.toLocaleString()}</div>
+      <div style="font-size:12px;color:#374151;margin-top:4px;">Niveau ${lvl.level} — ${lvl.name}</div>
+    </div>
+    ${habits.filter(h=>h.positive).map(h=>{
+      const s=streak(S.logs,h.id),best=bestStreak(S.logs,h.id);
+      const done=Object.values(S.logs).reduce((a,d)=>a+((d[h.id]||0)>0?1:0),0);
+      const rate=allKeys.length>0?Math.round((done/allKeys.length)*100):0;
+      return`<div style="background:#0e0e1c;border:1px solid ${h.color}22;border-radius:14px;padding:13px;">
+        <div style="font-size:18px;margin-bottom:5px;">${h.emoji}</div>
+        <div class="bb" style="font-size:28px;color:${h.color};line-height:1;">${h.type==="daily"?`${s}j`:done}</div>
+        <div style="font-size:10px;color:#4b5563;margin-top:2px;">${h.type==="daily"?"streak":"fois total"}</div>
+        ${h.type==="daily"?`<div style="font-size:10px;color:#374151;margin-top:2px;">Best: ${best}j</div>`:""}
+        <div style="height:2px;background:#1a1a2e;border-radius:1px;margin-top:8px;overflow:hidden;">
+          <div style="height:100%;width:${rate}%;background:${h.color};border-radius:1px;"></div>
+        </div>
+        <div style="font-size:10px;color:#374151;margin-top:3px;">${rate}%</div>
+      </div>`;
+    }).join("")}
+  </div>
+
+  <!-- Perfect days + tirelire -->
+  <div style="background:#0e0e1c;border:1px solid #fbbf2444;border-radius:14px;padding:14px;margin-bottom:12px;display:flex;gap:16px;">
+    <div style="flex:1;text-align:center;">
+      <div style="font-size:22px;margin-bottom:4px;">⭐</div>
+      <div class="bb" style="font-size:28px;color:#fbbf24;">${perfectDays}</div>
+      <div style="font-size:11px;color:#4b5563;">Perfect days</div>
+    </div>
+    <div style="width:1px;background:#1e1e35;"></div>
+    <div onclick="openModal('bank')" style="flex:1;text-align:center;cursor:pointer;">
+      <div style="font-size:22px;margin-bottom:4px;">🐷</div>
+      <div class="bb" style="font-size:28px;color:#fbbf24;">${S.piggyBank}€</div>
+      <div style="font-size:11px;color:#4b5563;">Tirelire</div>
+    </div>
+  </div>
+
+  <!-- VS comparatif — données réelles Firebase -->
+  <div style="background:#0e0e1c;border:1px solid ${pc}33;border-radius:14px;padding:16px;margin-bottom:12px;">
+    <div class="bb" style="font-size:15px;color:${pc};letter-spacing:2px;margin-bottom:14px;">⚔️ VS ${otherLabel} — SEMAINE EN COURS</div>
+    <div style="display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:center;margin-bottom:14px;">
+      <div style="text-align:center;">
+        <div class="bb" style="font-size:30px;color:${pc};">${myScore}%</div>
+        <div style="font-size:10px;color:#4b5563;">${currentProfile==="anselme"?"ANSELME":"HANA"}</div>
+        <div style="font-size:11px;color:#6b7280;margin-top:2px;">🔥 ${myBestStreak}j</div>
+      </div>
+      <div class="bb" style="font-size:18px;color:#374151;">VS</div>
+      <div style="text-align:center;">
+        <div class="bb" style="font-size:30px;color:${oc};">${theirScore}%</div>
+        <div style="font-size:10px;color:#4b5563;">${otherLabel}</div>
+        <div style="font-size:11px;color:#6b7280;margin-top:2px;">🔥 ${theirBestStreak}j</div>
+      </div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;">
+      <div style="display:flex;align-items:center;gap:8px;">
+        <div style="width:44px;font-size:10px;color:#6b7280;text-align:right;flex-shrink:0;">${currentProfile==="anselme"?"ANS":"HANA"}</div>
+        <div style="flex:1;height:8px;background:#1a1a2e;border-radius:4px;overflow:hidden;">
+          <div style="height:100%;width:${myScore}%;background:${pc};border-radius:4px;transition:width .8s;"></div>
+        </div>
+        <div style="width:28px;font-size:10px;color:${pc};">${myScore}%</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <div style="width:44px;font-size:10px;color:#6b7280;text-align:right;flex-shrink:0;">${otherLabel.substring(0,4)}</div>
+        <div style="flex:1;height:8px;background:#1a1a2e;border-radius:4px;overflow:hidden;">
+          <div style="height:100%;width:${theirScore}%;background:${oc};border-radius:4px;transition:width .8s;"></div>
+        </div>
+        <div style="width:28px;font-size:10px;color:${oc};">${theirScore}%</div>
+      </div>
+    </div>
+    <div style="text-align:center;font-size:12px;color:${myScore>=theirScore?pc:oc};padding:8px;background:${myScore>=theirScore?pc:oc}11;border-radius:8px;">
+      ${myScore>theirScore?"🏆 "+(currentProfile==="anselme"?"Anselme":"Hana")+" mène cette semaine !":myScore===theirScore?"🤝 Parfaite égalité !":"🏆 "+(otherProfile()==="anselme"?"Anselme":"Hana")+" mène cette semaine !"}
+    </div>
+  </div>
+
+  <!-- Gages history -->
+  <div style="background:#0e0808;border:1px solid #3f0d20;border-radius:14px;padding:14px;margin-bottom:12px;">
+    <div class="bb" style="font-size:15px;color:#f87171;letter-spacing:2px;margin-bottom:10px;">⚡ GAGES COMPLÉTÉS</div>
+    ${S.forfeitHistory.length===0?`<div style="font-size:12px;color:#374151;text-align:center;padding:10px;">Aucun gage complété 🎉</div>`:""}
+    ${[...S.forfeitHistory].reverse().slice(0,5).map(f=>`
+      <div style="padding:10px 12px;background:#1a0808;border-radius:10px;margin-bottom:6px;border:1px solid #374151;">
+        <div style="font-size:10px;color:#4b5563;margin-bottom:3px;">${f.date} · ${f.label}</div>
+        <div style="font-size:12px;color:#6b7280;">${f.emoji} ${f.task}</div>
+      </div>`).join("")}
+  </div>
+
+  <!-- Vacances -->
+  <div style="background:#0e0e1c;border:1px solid #1e1e35;border-radius:14px;padding:14px;margin-bottom:12px;">
+    <div class="bb" style="font-size:14px;color:#60a5fa;letter-spacing:2px;margin-bottom:10px;">🏖️ MODE VACANCES</div>
+    ${habits.filter(h=>h.positive).map(h=>`
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <span style="font-size:12px;">${h.emoji} ${h.label}</span>
+        <button class="btn" onclick="toggleVacation('${h.id}')"
+          style="padding:4px 10px;border-radius:8px;font-size:10px;
+            background:${isInVacation(h.id)?"#1d4ed8":"#1f2937"};color:${isInVacation(h.id)?"#93c5fd":"#6b7280"};
+            border:1px solid ${isInVacation(h.id)?"#3b82f6":"#374151"};">
+          ${isInVacation(h.id)?"VACANCES 🏖️":"ACTIVER"}
+        </button>
+      </div>`).join("")}
+  </div>`;
+}
+
+// ── TODO ──────────────────────────────────────────────────────────────────────
+function buildTodo(){
+  const pending=S.todos.filter(t=>!t.done);const done=S.todos.filter(t=>t.done);
+  const pct=S.todos.length>0?Math.round((done.length/S.todos.length)*100):0;
+  return`<div style="animation:fadeUp .25s ease;">
+    <div style="display:flex;gap:10px;margin-bottom:18px;">
+      <input id="todo-input" placeholder="Ajouter une tâche..."
+        onkeydown="if(event.key==='Enter')addTodo()"
+        style="flex:1;background:#0e0e1c;border:1px solid #1e1e35;border-radius:12px;padding:12px 14px;
+          color:#e2e8f0;font-family:'DM Mono',monospace;font-size:13px;outline:none;"
+        onfocus="this.style.borderColor='#f87171'" onblur="this.style.borderColor='#1e1e35'"/>
+      <button class="btn" onclick="addTodo()"
+        style="width:44px;height:44px;border-radius:12px;background:#f87171;color:#000;font-size:22px;flex-shrink:0;">+</button>
+    </div>
+    ${S.todos.length>0?`<div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;">
+      <div style="flex:1;height:3px;background:#1a1a2e;border-radius:2px;overflow:hidden;">
+        <div style="height:100%;width:${pct}%;background:#34d399;border-radius:2px;transition:width .4s;"></div>
+      </div>
+      <div style="font-size:11px;color:${pct===100?"#34d399":"#4b5563"};">${done.length}/${S.todos.length}</div>
+    </div>`:""}
+    ${pending.length===0&&S.todos.length===0?`<div style="text-align:center;padding:48px;color:#374151;font-size:13px;">Aucune tâche ✅</div>`:""}
+    ${pending.map((t,i)=>`
+      <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;margin-bottom:8px;background:#0e0e1c;border-radius:12px;border:1px solid #1e1e35;">
+        <button class="btn" onclick="toggleTodo('${t.id}')"
+          style="width:24px;height:24px;border-radius:50%;background:#1a1a2e;border:2px solid #374151;flex-shrink:0;"></button>
+        <span style="flex:1;font-size:14px;color:#e2e8f0;">${t.text}</span>
+        <button class="btn" onclick="deleteTodo('${t.id}')" style="background:none;color:#374151;font-size:15px;padding:4px;">✕</button>
+      </div>`).join("")}
+    ${done.length>0?`<div style="margin-top:${pending.length?14:0}px;">
+      <div style="font-size:10px;color:#374151;letter-spacing:2px;margin-bottom:8px;">TERMINÉES</div>
+      ${done.map(t=>`
+        <div style="display:flex;align-items:center;gap:12px;padding:10px 14px;margin-bottom:6px;background:#0a0a10;border-radius:12px;border:1px solid #111827;opacity:.6;">
+          <button class="btn" onclick="toggleTodo('${t.id}')"
+            style="width:24px;height:24px;border-radius:50%;background:#34d39922;border:2px solid #34d399;color:#34d399;font-size:12px;flex-shrink:0;">✓</button>
+          <span style="flex:1;font-size:13px;color:#4b5563;text-decoration:line-through;">${t.text}</span>
+          <button class="btn" onclick="deleteTodo('${t.id}')" style="background:none;color:#1f2937;font-size:15px;padding:4px;">✕</button>
+        </div>`).join("")}
+      <button class="btn" onclick="clearDoneTodos()"
+        style="width:100%;margin-top:8px;padding:9px;background:#0a0a10;border:1px solid #1f2937;border-radius:10px;color:#374151;font-size:10px;letter-spacing:1px;">
+        VIDER LES TERMINÉES
+      </button>
+    </div>`:""}
+  </div>`;
+}
+
+// ── MODALS ────────────────────────────────────────────────────────────────────
+function buildModal(activeForfeits,habits,pc){
+  if(!S.modal)return"";
+
+  if(S.modal==="checkin"){
+    const tk=fmt(today());const ex=S.checkins[tk]||"";
+    return`<div class="overlay" onclick="closeModal()">
+      <div class="sheet" onclick="event.stopPropagation()" style="padding:24px 20px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
+          <div class="bb" style="font-size:20px;color:#34d399;letter-spacing:2px;">📝 CHECK-IN</div>
+          <button onclick="closeModal()" style="background:none;border:none;color:#6b7280;font-size:22px;cursor:pointer;">✕</button>
+        </div>
+        <div style="font-size:13px;color:#9ca3af;margin-bottom:10px;">${CHECKIN_PROMPTS[new Date().getDay()%CHECKIN_PROMPTS.length]}</div>
+        <textarea id="ci-input" style="width:100%;min-height:110px;background:#111827;border:1px solid #374151;border-radius:12px;padding:12px;color:#f1f5f9;font-family:'DM Mono',monospace;font-size:13px;resize:none;outline:none;line-height:1.6;">${ex}</textarea>
+        <button class="btn" onclick="saveCheckin()"
+          style="width:100%;margin-top:12px;padding:13px;background:#34d399;border-radius:12px;color:#000;font-weight:700;font-family:'Bebas Neue',cursive;font-size:16px;letter-spacing:2px;">SAUVEGARDER</button>
+      </div>
+    </div>`;
+  }
+
+  if(S.modal==="bank"){
+    return`<div class="overlay" onclick="closeModal()">
+      <div class="sheet" onclick="event.stopPropagation()" style="padding:24px 20px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
+          <div class="bb" style="font-size:20px;color:#fbbf24;letter-spacing:2px;">🐷 TIRELIRE</div>
+          <button onclick="closeModal()" style="background:none;border:none;color:#6b7280;font-size:22px;cursor:pointer;">✕</button>
+        </div>
+        <div style="text-align:center;padding:24px;background:#0e0e1c;border-radius:16px;margin-bottom:16px;border:1px solid #fbbf2444;">
+          <div class="bb" style="font-size:60px;color:#fbbf24;">${S.piggyBank}€</div>
+          <div style="font-size:11px;color:#4b5563;margin-top:8px;">Total accumulé en gages</div>
+        </div>
+        <button class="btn" onclick="resetPiggyBank()"
+          style="width:100%;padding:11px;background:#1f2937;border-radius:12px;color:#6b7280;font-size:11px;border:1px solid #374151;">
+          Remettre à zéro (tirelire vidée)
+        </button>
+      </div>
+    </div>`;
+  }
+
+  if(S.modal==="drawer"){
+    const bank=getForfeits();
+    const LABELS={piano:"🎹 Piano",lecture:"📖 Lecture",mobilite:"🧘 Mobilité",alcool:"🍷 Alcool",sport:"💪 Sport",meditation:"🧘 Méditation",clopes:"🚭 Clopes",ecran:"📵 No écran",eau:"💧 Eau",cuisine:"👨‍🍳 Cuisine"};
+    return`<div class="overlay" onclick="closeModal()">
+      <div class="sheet" onclick="event.stopPropagation()" style="padding:24px 20px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
+          <div class="bb" style="font-size:20px;color:#f87171;letter-spacing:2px;">⚡ BANQUE DE GAGES</div>
+          <button onclick="closeModal()" style="background:none;border:none;color:#6b7280;font-size:22px;cursor:pointer;">✕</button>
+        </div>
+        ${Object.entries(bank).map(([cat,items])=>`
+          <div style="margin-bottom:16px;">
+            <div style="font-size:10px;color:#6b7280;letter-spacing:1px;margin-bottom:7px;text-transform:uppercase;">${LABELS[cat]||cat}</div>
+            ${items.map(item=>`<div style="padding:9px 13px;background:#111827;border-radius:10px;margin-bottom:5px;border:1px solid #1f2937;display:flex;align-items:center;gap:10px;">
+              <span style="font-size:15px;">${item.emoji}</span>
+              <span style="font-size:12px;color:#9ca3af;">${item.label}</span>
+              <span style="margin-left:auto;font-size:10px;color:#374151;background:#0e0e1c;padding:2px 7px;border-radius:5px;">aléatoire</span>
+            </div>`).join("")}
+          </div>`).join("")}
+        <div style="padding:11px 13px;background:#080810;border-radius:10px;border:1px solid #1e1e35;font-size:11px;color:#374151;line-height:1.8;">
+          🎲 Tirage aléatoire par période · 💰 Tirelire 1–20€ aléatoire
+        </div>
+      </div>
+    </div>`;
+  }
+  return"";
+}
+
+// ── ACTIONS ───────────────────────────────────────────────────────────────────
+function toggleHabit(id){
+  const tk=fmt(today());const prev=(S.logs[tk]||{})[id]||0;const next=prev?0:1;
+  S.logs={...S.logs,[tk]:{...(S.logs[tk]||{}),[id]:next}};
+  const habits=getHabits();const h=habits.find(x=>x.id===id);
+  if(h&&next===1&&h.positive){
+    showToast(`+${h.xp} XP  ${h.emoji}`,"#34d399");
+    if(isPerfectDay(S.logs,tk,habits)){setTimeout(launchConfetti,200);showToast("⭐ PERFECT DAY !","#fbbf24",4000);}
+  }
+  saveToFirebase();render();
+}
+function toggleAlcool(){
+  const tk=fmt(today());const prev=(S.logs[tk]||{}).alcool||0;
+  S.logs={...S.logs,[tk]:{...(S.logs[tk]||{}),alcool:prev?0:1}};
+  saveToFirebase();render();
+}
+function toggleOnDate(id,dateKey){
+  const prev=(S.logs[dateKey]||{})[id]||0;
+  S.logs={...S.logs,[dateKey]:{...(S.logs[dateKey]||{}),[id]:prev?0:1}};
+  saveToFirebase();render();
+}
+function toggleForfeitDone(instanceId){
+  S.forfeitDone[instanceId]=!S.forfeitDone[instanceId];
+  if(S.forfeitDone[instanceId]){
+    const f=computeActiveForfeits().find(f=>f.instanceId===instanceId);
+    if(f)archiveForfeit(f);
+  }
+  saveToFirebase();render();
+}
+function setView(v){S.view=v;if(v==="week")S.weekOffset=0;render();}
+function shiftWeek(delta){S.weekOffset=(S.weekOffset||0)+delta;render();}
+
+// Global click delegator — handles dynamically rendered buttons
+document.addEventListener("click", function(e){
+  const t = e.target.closest("[id]");
+  if(!t) return;
+  if(t.id==="week-prev"){ shiftWeek(-1); }
+  else if(t.id==="week-next" && !(S.weekOffset>=0)){ shiftWeek(1); }
+  else if(t.id==="week-next" && S.weekOffset<0){ shiftWeek(1); }
+  else if(t.id==="week-reset"){ S.weekOffset=0; render(); }
+}, true);
+function openModal(m){S.modal=m;render();}
+function closeModal(){S.modal=null;render();}
+function saveCheckin(){
+  const val=document.getElementById("ci-input")?.value||"";
+  if(val.trim()){S.checkins[fmt(today())]=val.trim();saveToFirebase();}
+  closeModal();showToast("Check-in sauvegardé ✓","#34d399");
+}
+function resetPiggyBank(){
+  if(confirm("Tu as vidé la tirelire ?")){S.piggyBank=0;saveToFirebase();closeModal();showToast("Tirelire remise à zéro 🐷","#fbbf24");}
+}
+function toggleVacation(id){S.vacationMode[id]={active:!isInVacation(id)};saveToFirebase();render();}
+function addTodo(){
+  const input=document.getElementById("todo-input");
+  const text=(input?.value||"").trim();if(!text)return;
+  S.todos.push({id:Date.now().toString(),text,done:false});
+  saveToFirebase();render();
+  setTimeout(()=>{const el=document.getElementById("todo-input");if(el)el.focus();},50);
+}
+function toggleTodo(id){
+  const t=S.todos.find(t=>t.id===id);if(!t)return;
+  t.done=!t.done;
+  S.todos=[...S.todos.filter(t=>!t.done),...S.todos.filter(t=>t.done)];
+  saveToFirebase();render();
+}
+function deleteTodo(id){S.todos=S.todos.filter(t=>t.id!==id);saveToFirebase();render();}
+function clearDoneTodos(){S.todos=S.todos.filter(t=>!t.done);saveToFirebase();render();showToast("Terminées supprimées","#374151");}
+
+// Expose to global for onclick handlers
+window.switchProfile=switchProfile;window.setView=setView;window.shiftWeek=shiftWeek;window.openModal=openModal;
+window.closeModal=closeModal;window.toggleHabit=toggleHabit;window.toggleAlcool=toggleAlcool;
+window.toggleOnDate=toggleOnDate;window.toggleForfeitDone=toggleForfeitDone;
+window.saveCheckin=saveCheckin;window.resetPiggyBank=resetPiggyBank;
+window.toggleVacation=toggleVacation;window.addTodo=addTodo;window.toggleTodo=toggleTodo;
+window.deleteTodo=deleteTodo;window.clearDoneTodos=clearDoneTodos;
+
+// ── INIT ──────────────────────────────────────────────────────────────────────
+render(); // Show loading screen immediately
+subscribeToProfile();
+</script>
+</body>
+</html>
